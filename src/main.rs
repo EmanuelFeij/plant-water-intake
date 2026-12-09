@@ -1,3 +1,4 @@
+use axum_extra::extract::cookie::Key;
 use tracing_subscriber::EnvFilter;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -12,6 +13,15 @@ mod model;
 // This macro starts a tokio runtime and runs our async `main` on it.
 #[tokio::main]
 async fn main() {
+    let pairing_code = std::env::var("PAIRING_CODE").expect("failed to read PAIRING_CODE");
+    if pairing_code.len() < 32 {
+        panic!("PAIRING_CODE length is less than 32 characters");
+    }
+
+    let cookie_secret = std::env::var("COOKIE_SECRET").expect("failed to read COOKIE_SECRET");
+    let key = Key::try_from(cookie_secret.as_bytes())
+        .unwrap_or_else(|e| panic!("invalid COOKIE_SECRET: {e}"));
+
     // Filter: use RUST_LOG if it is set and valid, otherwise fall back to our
     // defaults.
     let env_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
@@ -30,7 +40,7 @@ async fn main() {
     create_table(&connection).unwrap_or_else(|e| panic!("failed to create sqlite db: {e}"));
 
     // --- Router ---------------------------------------------
-    let app = new_router(connection);
+    let app = new_router(connection, key, pairing_code);
 
     // --- Start the server --------------------------------------------------
     let listener = tokio::net::TcpListener::bind(addr)

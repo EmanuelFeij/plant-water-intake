@@ -1,3 +1,5 @@
 /target
 .env
 *.db
+# Personal teaching workspace (not part of the app)
+/learning

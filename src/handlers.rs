@@ -3,65 +3,104 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use subtle::ConstantTimeEq;
+
+use time::Duration;
+
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{FromRef, Path, Query, State},
     http::StatusCode,
+    response::{IntoResponse, Redirect},
     routing::{get, post},
 };
+use axum_extra::extract::{
+    SignedCookieJar,
+    cookie::{Cookie, Key, SameSite},
+};
+
 use maud::{Markup, html};
 use serde::Deserialize;
 
 use model::MarkedWateredOutcome::*;
 use model::time_since;
-use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
+use tower_http::trace::{DefaultOnResponse, TraceLayer};
 
 use crate::{
     db::{get_plant, get_plants, insert_plant, mark_watered},
     model::{self, InsertOutcome, Plant},
 };
 
+use axum::{
+    extract::Request,
+    middleware::{self, Next},
+    response::Response,
+};
+
+#[derive(Clone)]
+struct PairingCode(Arc<String>);
 // ------------------------- App State -----------------------
 #[derive(Clone)]
 pub struct AppState {
     db_connection: Arc<Mutex<rusqlite::Connection>>,
+    key: Key,
+    pairing_code: PairingCode,
 }
 
 impl AppState {
-    fn new(conn: rusqlite::Connection) -> Self {
+    fn new(conn: rusqlite::Connection, key: Key, pairing_code: String) -> Self {
         AppState {
             db_connection: Arc::new(Mutex::new(conn)),
+            key,
+            pairing_code: PairingCode(Arc::new(pairing_code)),
         }
     }
 }
 
-// --------------------------- Main router --------------------------------------
-pub fn new_router(conn: rusqlite::Connection) -> Router<()> {
-    let internal_api_router = new_internal_router();
+impl FromRef<AppState> for Key {
+    fn from_ref(input: &AppState) -> Self {
+        input.key.clone()
+    }
+}
 
-    let app_state = AppState::new(conn);
+// What do you meant by using from ref ??
+impl FromRef<AppState> for PairingCode {
+    fn from_ref(input: &AppState) -> Self {
+        input.pairing_code.clone()
+    }
+}
+
+// --------------------------- Main router --------------------------------------
+pub fn new_router(conn: rusqlite::Connection, key: Key, pairing_code: String) -> Router<()> {
+    let internal_api_router = Router::new()
+        .route("/", get(handle_get_plants))
+        .route("/", post(handle_post_plant))
+        .route("/{slug}", get(handle_get_plant));
+
+    let app_state = AppState::new(conn, key, pairing_code);
+
+    let request_span = |req: &Request| {
+        tracing::info_span!(
+        "request", 
+        uri = req.uri().path(), 
+        method = %req.method())
+    };
 
     Router::new()
         .nest("/api/plants", internal_api_router)
         .route("/w/{slug}", get(handle_get_tap))
         .route("/", get(handle_get_dashboard))
+        .route_layer(middleware::from_fn_with_state(app_state.clone(), auth))
+        .route("/pair", get(pair))
         .layer(
             TraceLayer::new_for_http()
-                .make_span_with(DefaultMakeSpan::new().level(tracing::Level::INFO))
+                .make_span_with(request_span)
                 .on_response(DefaultOnResponse::new().level(tracing::Level::INFO)),
         )
         .with_state(app_state)
 }
 
 // -------------------------- Internal Endpoints --------------------------
-
-fn new_internal_router() -> Router<AppState> {
-    Router::new()
-        .route("/", get(handle_get_plants))
-        .route("/", post(handle_post_plant))
-        .route("/{slug}", get(handle_get_plant))
-}
-
 pub async fn handle_get_plant(
     Path(slug): Path<String>,
     State(state): State<AppState>,
@@ -128,7 +167,33 @@ pub async fn handle_post_plant(
 }
 
 // --------------- External Endpoints ---------------------------
+#[derive(Deserialize)]
+pub struct PairQuery {
+    code: String,
+}
+async fn pair(
+    State(PairingCode(pairing_code)): State<PairingCode>,
+    jar: SignedCookieJar,
+    Query(query): Query<PairQuery>,
+) -> Result<(SignedCookieJar, Redirect), StatusCode> {
+    if !bool::from(query.code.as_bytes().ct_eq(pairing_code.as_bytes())) {
+        // unauth page
+        return Err(StatusCode::UNAUTHORIZED);
+    }
 
+    let cookie = Cookie::build(("auth", "paired"))
+        .http_only(true)
+        .secure(true)
+        .same_site(SameSite::Lax)
+        .max_age(Duration::days(365))
+        .path("/");
+
+    Ok((jar.add(cookie), Redirect::to("/")))
+}
+
+// TODO: CREATE two pages
+//      1 - with a button that send a POST
+//      2 - a general UNAUTH one, for middleware
 pub async fn handle_get_tap(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -220,5 +285,12 @@ pub async fn handle_get_dashboard(State(state): State<AppState>) -> (StatusCode,
                 },
             )
         }
+    }
+}
+
+async fn auth(jar: SignedCookieJar, request: Request, next: Next) -> Response {
+    match jar.get("auth") {
+        Some(_) => next.run(request).await,
+        None => StatusCode::UNAUTHORIZED.into_response(),
     }
 }

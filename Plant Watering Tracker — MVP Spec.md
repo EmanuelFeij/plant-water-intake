@@ -58,11 +58,12 @@ Plants are added with `POST /api/plants` (or by SQL). Overdue means `last_watere
 
 ## Endpoints
 
-The phone-facing pages are GET, because the phone opens tag URLs in the browser. `GET /w/{slug}` is the one GET with a side effect, on purpose: its URL is written to the NFC tags, so it is permanent. The JSON data endpoints live under `/api/plants`, in their own nested router.
+The phone-facing pages are GET, because the phone opens tag URLs in the browser. The tag URL is permanent, since it is written to the NFC tags. A tap only opens a page, and the page's button does the write as a `POST`. That way a link on another site can't mark a plant watered: `SameSite=Lax` doesn't send the cookie on a cross-site POST. The JSON data endpoints live under `/api/plants`, in their own nested router.
 
 | Endpoint | Needs cookie | Does |
 | --- | --- | --- |
-| `GET /w/{slug}` | Yes | Sets `last_watered_at = now`, shows a small "Monstera watered ✓, last was 6 days ago" page |
+| `GET /w/{slug}` | Yes | Shows the plant with a "Mark watered" button. Changes nothing |
+| `POST /w/{slug}` | Yes | Sets `last_watered_at = now`, shows a small "Monstera watered ✓" page |
 | `GET /` | Yes | Lists plants, most overdue first, with days since last watering |
 | `GET /pair?code=…` | No, needs the pairing code | Sets the auth cookie on this phone |
 | `GET /api/plants` | Yes | All plants as JSON |
@@ -84,7 +85,8 @@ A long-lived cookie on my phone is the only thing that allows logging. Tag URLs 
 1. A `PAIRING_CODE` env var holds a long random string.
 2. I open `/pair?code=<PAIRING_CODE>` once on my phone, in the default browser.
 3. The server sets a signed cookie: HttpOnly, Secure, SameSite=Lax, about 1 year.
-4. Every request to `/`, `/w/{slug}` and `/api/*` checks the signature.
+4. Every request except `/pair` checks the signature, in one middleware layer on the protected routes.
+5. `/pair` compares the code in constant time (`subtle::ConstantTimeEq`).
 
 The cookie is signed with an HMAC key from a `COOKIE_SECRET` env var. Rotating that secret logs every device out.
 
