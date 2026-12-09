@@ -43,6 +43,13 @@ h1 {
   font-size: 1.5rem;
 }
 
+/* Single-message pages (401, errors): <body class="message"> */
+body.message {
+  text-align: center;
+  padding-top: 30vh;
+  /* roughly a third of the way down the screen */
+}
+
 /* One card per plant: <div class="plant"> */
 .plant {
   padding: 0.75rem 1rem;

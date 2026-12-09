@@ -175,10 +175,9 @@ async fn pair(
     State(PairingCode(pairing_code)): State<PairingCode>,
     jar: SignedCookieJar,
     Query(query): Query<PairQuery>,
-) -> Result<(SignedCookieJar, Redirect), StatusCode> {
+) -> Result<(SignedCookieJar, Redirect), (StatusCode, Markup)> {
     if !bool::from(query.code.as_bytes().ct_eq(pairing_code.as_bytes())) {
-        // unauth page
-        return Err(StatusCode::UNAUTHORIZED);
+        return Err((StatusCode::UNAUTHORIZED, not_allowed_page()));
     }
 
     let cookie = Cookie::build(("auth", "paired"))
@@ -291,6 +290,23 @@ pub async fn handle_get_dashboard(State(state): State<AppState>) -> (StatusCode,
 async fn auth(jar: SignedCookieJar, request: Request, next: Next) -> Response {
     match jar.get("auth") {
         Some(_) => next.run(request).await,
-        None => StatusCode::UNAUTHORIZED.into_response(),
+        None => (StatusCode::UNAUTHORIZED, not_allowed_page()).into_response(),
+    }
+}
+
+fn not_allowed_page() -> Markup {
+    html! {
+        (maud::DOCTYPE)
+        html {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1";
+                title { "Not Paired" }
+                style { (maud::PreEscaped(CSS)) }
+            }
+            body.message {
+                h1 { "This device is not paired" }
+            }
+        }
     }
 }
