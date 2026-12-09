@@ -14,7 +14,7 @@ Work in progress. Not deployed yet.
 - [x] Tap to water, with a 10-minute guard against repeat taps
 - [x] HTML dashboard, most overdue first
 - [x] Auth: device pairing with a signed cookie, enforced by middleware on every route except `/pair`
-- [ ] Tap page with a "Mark watered" button (`GET` shows it, `POST` waters)
+- [x] Tap page with a "Mark watered" button (`GET` shows it, `POST` waters)
 - [ ] Daily push reminder through ntfy
 - [ ] Deployment (systemd + Caddy)
 
@@ -77,7 +77,8 @@ Every route except `/pair` needs the pairing cookie. Without it, the server answ
 | Endpoint | Does |
 | --- | --- |
 | `GET /` | Dashboard: all plants, most overdue first |
-| `GET /w/{slug}` | Marks the plant watered (the URL on the NFC sticker). A repeat within 10 minutes is ignored |
+| `GET /w/{slug}` | Tap page (the URL on the NFC sticker): plant name, last watering, and a "Mark watered" button. Changes nothing |
+| `POST /w/{slug}` | Marks the plant watered, then redirects to `/`. A repeat within 10 minutes is ignored |
 | `GET /pair?code=…` | Checks the pairing code and sets the auth cookie |
 | `GET /api/plants` | All plants as JSON |
 | `GET /api/plants/{slug}` | One plant as JSON, or 404 |

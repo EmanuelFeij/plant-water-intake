@@ -88,7 +88,7 @@ pub fn new_router(conn: rusqlite::Connection, key: Key, pairing_code: String) ->
 
     Router::new()
         .nest("/api/plants", internal_api_router)
-        .route("/w/{slug}", get(handle_get_tap))
+        .route("/w/{slug}", get(handle_get_tap).post(handle_post_tap))
         .route("/", get(handle_get_dashboard))
         .route_layer(middleware::from_fn_with_state(app_state.clone(), auth))
         .route("/pair", get(pair))
@@ -196,27 +196,42 @@ async fn pair(
 pub async fn handle_get_tap(
     State(state): State<AppState>,
     Path(slug): Path<String>,
-) -> (StatusCode, String) {
+) -> (StatusCode, Markup) {
+    let conn = state.db_connection.lock().unwrap();
+
+    match get_plant(&conn, &slug) {
+        Ok(Some(plant)) => (StatusCode::OK, watered_post_form_page(&plant)),
+        Ok(None) => {
+            tracing::info!(%slug, "tap page: plant not found");
+            error_response(StatusCode::NOT_FOUND, "Plant not found")
+        }
+        Err(e) => {
+            tracing::error!(%e, %slug, "tap page: loading the plant failed");
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong")
+        }
+    }
+}
+
+pub async fn handle_post_tap(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<Redirect, (StatusCode, Markup)> {
     let conn = state.db_connection.lock().unwrap();
 
     let unix_now_in_seconds = jiff::Timestamp::now().as_second();
-
     match mark_watered(&conn, &slug, unix_now_in_seconds) {
         Err(e) => {
             tracing::error!(%e, "watering plant failed");
-            (
+            Err(error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                String::from("watering plant failed"),
-            )
+                "Watering was not saved",
+            ))
         }
         Ok(NotFound) => {
             tracing::info!(%slug, "plant not found");
-            (StatusCode::NOT_FOUND, String::from("plant not found"))
+            Err(error_response(StatusCode::NOT_FOUND, "Plant not found"))
         }
-        Ok(WateredRecently(plant_name)) => {
-            (StatusCode::OK, format!("{plant_name} was watered recently"))
-        }
-        Ok(Watered(plant_name)) => (StatusCode::OK, format!("{plant_name} watered ✓")),
+        Ok(_) => Ok(Redirect::to("/")),
     }
 }
 
@@ -240,36 +255,36 @@ pub async fn handle_get_dashboard(State(state): State<AppState>) -> (StatusCode,
                 }
                 body {
                     h1 {"Plants"}
-                        @for plant in &plants {
-                            @let overdue = plant.is_overdue(unix_now_in_seconds);
-                            div.plant.overdue[overdue] {
-                                div.plant-head {
-                                    span.plant-name { (plant.name) }
-                                    @if overdue {
-                                        span.badge.overdue { "overdue" }
-                                    } @else {
-                                        span.badge.ok { "ok" }
+                    @for plant in &plants {
+                        @let overdue = plant.is_overdue(unix_now_in_seconds);
+                        div.plant.overdue[overdue] {
+                            div.plant-head {
+                                span.plant-name { (plant.name) }
+                                @if overdue {
+                                    span.badge.overdue { "overdue" }
+                                } @else {
+                                    span.badge.ok { "ok" }
+                                }
+                            }
+                            div.details  {
+                                div {
+                                    span.watered-status{"Watered Status: "}
+                                    @match plant.last_watered_at {
+                                        Some(t) => {   "watered "(time_since(t, unix_now_in_seconds)) " ago"  },
+                                        None => { "never watered" }
                                     }
                                 }
-                                div.details  {
-                                    div {
-                                        span.watered-status{"Watered Status: "}
-                                        @match plant.last_watered_at {
-                                            Some(t) => {   "watered "(time_since(t, unix_now_in_seconds)) " ago"  },
-                                            None => { "never watered" }
-                                        }
-                                    }
-                                    div {
-                                        span.watered-status{"Watering Interval: "}
-                                        @match plant.interval_days {
-                                            ..=0 => {}
-                                            1 => {   "daily"  },
-                                            1.. => { "regular intervals of " (&plant.interval_days) " days"}
-                                        }
+                                div {
+                                    span.watered-status{"Watering Interval: "}
+                                    @match plant.interval_days {
+                                        ..=0 => {}
+                                        1 => {   "daily"  },
+                                        1.. => { "regular intervals of " (&plant.interval_days) " days"}
                                     }
                                 }
                             }
                         }
+                    }
                     }
                 }
             };
@@ -309,4 +324,52 @@ fn not_allowed_page() -> Markup {
             }
         }
     }
+}
+
+fn watered_post_form_page(plant: &Plant) -> Markup {
+    let unix_now_in_seconds = jiff::Timestamp::now().as_second();
+    html! {
+        (maud::DOCTYPE)
+        html {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1";
+                title { "Watering" }
+                style { (maud::PreEscaped(CSS)) }
+            }
+            body.message {
+                h1 { "Watering " (&plant.name) "!"}
+                h3 {
+                    @match plant.last_watered_at {
+                        Some(t) => { "Last watered " (time_since(t, unix_now_in_seconds)) " ago." }
+                        None => { "Never watered yet." }
+                    }
+                }
+                form method="post"{
+                   input type="submit" value="water plant" ;
+                }
+            }
+        }
+    }
+}
+
+/// An error page together with its status code, so the two can't disagree.
+/// Takes `&str` because it only reads the message.
+fn error_response(status: StatusCode, message: &str) -> (StatusCode, Markup) {
+    let page = html! {
+        (maud::DOCTYPE)
+        html {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1";
+                title { (message) }
+                style { (maud::PreEscaped(CSS)) }
+            }
+            body.message {
+                h1 { (message) }
+                p { (status) }
+            }
+        }
+    };
+    (status, page)
 }

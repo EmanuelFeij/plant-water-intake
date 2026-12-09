@@ -39,20 +39,20 @@ impl Display for Elapsed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let days: Option<String> = match self.days {
             0 => None,
-            1 => Some("1 Day".to_string()),
-            _ => Some(format!("{} Days", self.days)),
+            1 => Some("1 day".to_string()),
+            _ => Some(format!("{} days", self.days)),
         };
         let hours: Option<String> = match self.hours {
             0 => None,
-            1 => Some("1 Hour".to_string()),
-            _ => Some(format!("{} Hours", self.hours)),
+            1 => Some("1 hour".to_string()),
+            _ => Some(format!("{} hours", self.hours)),
         };
 
         match (days, hours) {
             (None, Some(h)) => write!(f, "{}", h),
             (Some(d), None) => write!(f, "{}", d),
             (Some(ds), Some(hs)) => write!(f, "{} and {}", ds, hs),
-            (None, None) => write!(f, "Less Than 1 Hour"),
+            (None, None) => write!(f, "less than 1 hour"),
         }
     }
 }
@@ -78,7 +78,7 @@ mod tests {
         assert_eq!(elapsed.days, 2);
         assert_eq!(elapsed.hours, 8);
 
-        assert_eq!(elapsed.to_string(), "2 Days and 8 Hours")
+        assert_eq!(elapsed.to_string(), "2 days and 8 hours")
     }
 
     #[test]
@@ -89,7 +89,7 @@ mod tests {
         assert_eq!(elapsed.days, 1);
         assert_eq!(elapsed.hours, 0);
 
-        assert_eq!(elapsed.to_string(), "1 Day");
+        assert_eq!(elapsed.to_string(), "1 day");
     }
 
     #[test]
@@ -100,7 +100,7 @@ mod tests {
         assert_eq!(elapsed.days, 0);
         assert_eq!(elapsed.hours, 23);
 
-        assert_eq!(elapsed.to_string(), "23 Hours")
+        assert_eq!(elapsed.to_string(), "23 hours")
     }
 
     #[test]
@@ -110,7 +110,7 @@ mod tests {
         assert_eq!(elapsed.days, 0);
         assert_eq!(elapsed.hours, 0);
 
-        assert_eq!(elapsed.to_string(), "Less Than 1 Hour");
+        assert_eq!(elapsed.to_string(), "less than 1 hour");
     }
 
     #[test]

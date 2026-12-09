@@ -60,9 +60,9 @@ get slug:
 list:
     curl -s -w '\nHTTP %{http_code}\n' -b {{jar}} {{host}}/api/plants
 
-# Simulate tapping a plant's NFC tag (waters it)
+# Simulate pressing "Mark watered" on a plant's tap page (POST; expect 303 to /)
 water slug:
-    curl -s -w '\nHTTP %{http_code}\n' -b {{jar}} {{host}}/w/{{slug}}
+    curl -s -o /dev/null -w 'HTTP %{http_code}\n' -b {{jar}} -X POST {{host}}/w/{{slug}}
 
 # Run clippy and the tests
 check:
